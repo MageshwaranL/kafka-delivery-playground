@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight,
@@ -22,6 +22,8 @@ import {
 import "@fontsource-variable/geist";
 import "./style.css";
 import { groups, lengthKm, useSimulation } from "./simulation";
+import React from "react";
+import { publishLocation } from "./api";
 
 const clock = (time: number) => new Date(time).toTimeString().slice(0, 8);
 const route = [
@@ -142,10 +144,32 @@ function App() {
         .reduce((sum, e) => sum + e.speed, 0) /
       (analytics.offset + 1)
     : 0;
+
+  const [publishedCount, setPublishedCount] = React.useState(0);
+  const [publishedError, setPublishedError] = React.useState("");
+  const nextEvent = state.events[publishedCount];
+
+  useEffect(() => {
+    if (!nextEvent)
+      {
+         return;
+      }
+
+    publishLocation(nextEvent)
+      .then(() => {
+        setPublishedCount((count) => count + 1);
+      })
+      .catch((error: unknown) => {
+       setPublishedError(error.message);
+      });
+  }, [nextEvent, publishedCount, state.events.length]);
+
   function clear() {
     reset();
     setOpen(-1);
     setContact(false);
+    setPublishedCount(0);
+    setPublishedError("");
   }
   return (
     <>
@@ -291,9 +315,10 @@ function App() {
           <div className="topic">
             Topic <strong>rider-locations</strong>
           </div>
+          {publishedError && <p role="alert">{publishedError}</p>}
           <div className="stats box">
             {[
-              ["Published", visible.length],
+              ["Published", publishedCount],
               ["Events/sec", running && !replay ? 1 / interval : 0],
               ["Partitions", 1],
             ].map(([k, v]) => (
