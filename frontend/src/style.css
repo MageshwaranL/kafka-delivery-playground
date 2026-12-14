@@ -573,3 +573,10 @@ em {
     margin: 0;
   }
 }
+
+.published .skip {
+  margin-left: auto;
+  padding: 0.25em 0.45em;
+  font-size: 0.9em;
+  color: var(--green);
+}

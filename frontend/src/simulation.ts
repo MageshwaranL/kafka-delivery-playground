@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 export const groups = ["Tracking", "Notifications", "Analytics"] as const;
 export type Group = (typeof groups)[number];
 export type Event = {
+  type: "ORDER_PICKED_UP" | "LOCATION_UPDATED" | "ORDER_DELIVERED";
   offset: number;
   time: number;
   distance: number;
@@ -17,9 +18,11 @@ function location(
   time: number,
   distance: number,
   speed: number,
+  type: Event["type"] = "LOCATION_UPDATED",
 ): Event {
   const fraction = distance / lengthKm;
   return {
+    type,
     offset,
     time,
     distance,
@@ -29,30 +32,48 @@ function location(
   };
 }
 
-function initial(demo: boolean) {
-  const now = Date.now();
-  const events = demo
-    ? Array.from({ length: 129 }, (_, i) =>
-        location(i, now - (128 - i) * 2000, 4.8 - ((128 - i) * 24) / 1800, 24),
-      )
-    : [];
+function initial() {
+  const events: Event[] = [];
   return {
     events,
-    running: demo,
+    running: false,
     speed: 24,
     interval: 2,
     replay: 0,
-    paused: { Tracking: false, Notifications: demo, Analytics: false },
+    paused: { Tracking: false, Notifications: false, Analytics: false },
     offsets: {
       Tracking: events.length,
-      Notifications: demo ? 126 : 0,
+      Notifications: 0,
       Analytics: events.length,
     },
   };
 }
 
+function publish(
+  old: ReturnType<typeof initial>,
+  distance: number,
+  type: Event["type"],
+) {
+  const next = location(
+    old.events.length,
+    Date.now(),
+    distance,
+    old.speed,
+    type,
+  );
+  const offsets = { ...old.offsets };
+  for (const group of groups)
+    if (!old.paused[group]) offsets[group] = next.offset + 1;
+  return {
+    ...old,
+    events: [...old.events, next],
+    offsets,
+    running: distance < lengthKm,
+  };
+}
+
 export function useSimulation() {
-  const [state, set] = useState(() => initial(true));
+  const [state, set] = useState(() => initial());
   const { running, interval, replay, events, paused, offsets } = state;
   const replaying = replay > 0;
   useEffect(() => {
@@ -65,21 +86,8 @@ export function useSimulation() {
             (old.events.at(-1)?.distance ?? 0) +
               (old.speed * old.interval) / 3600,
           );
-          const next = location(
-            old.events.length,
-            Date.now(),
-            distance,
-            old.speed,
-          );
-          const offsets = { ...old.offsets };
-          for (const group of groups)
-            if (!old.paused[group]) offsets[group] = next.offset + 1;
-          return {
-            ...old,
-            events: [...old.events, next],
-            offsets,
-            running: distance < lengthKm,
-          };
+          if (!old.running || old.replay) return old;
+          return publish(old, distance, "LOCATION_UPDATED");
         }),
       interval * 1000,
     );
@@ -113,7 +121,29 @@ export function useSimulation() {
     state,
     visible,
     toggle,
-    reset: () => set(initial(false)),
+    reset: () => set(initial()),
+    pickup: () =>
+      set((old) =>
+        old.replay || old.events.length
+          ? old
+          : publish(old, 0, "ORDER_PICKED_UP"),
+      ),
+    skipToArrival: () =>
+      set((old) => {
+        const last = old.events.at(-1);
+        return old.replay || !last || last.distance >= lengthKm
+          ? old
+          : publish(old, lengthKm, "LOCATION_UPDATED");
+      }),
+    deliver: () =>
+      set((old) => {
+        const last = old.events.at(-1);
+        return old.replay ||
+          last?.distance !== lengthKm ||
+          last.type === "ORDER_DELIVERED"
+          ? old
+          : publish(old, lengthKm, "ORDER_DELIVERED");
+      }),
     update: (changes: Partial<typeof state>) =>
       set((old) => ({ ...old, ...changes })),
     last: (group: Group) =>

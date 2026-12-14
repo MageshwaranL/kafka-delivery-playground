@@ -103,7 +103,17 @@ function Mobile({
 }
 
 function App() {
-  const { state, visible, toggle, update, reset, last } = useSimulation();
+  const {
+    state,
+    visible,
+    toggle,
+    update,
+    reset,
+    pickup,
+    deliver,
+    skipToArrival,
+    last,
+  } = useSimulation();
   const { running, replay, paused, offsets, speed, interval } = state;
   const [open, setOpen] = useState<number | null>(-1);
   const [contact, setContact] = useState(false);
@@ -112,10 +122,10 @@ function App() {
   const analytics = last("Analytics");
   const notification = last("Notifications");
   const remaining = lengthKm - (tracking?.distance ?? 0);
-  const finished = current?.distance === lengthKm;
-  const arrived = remaining === 0;
+  const atDoor = current?.distance === lengthKm;
+  const finished = current?.type === "ORDER_DELIVERED";
+  const delivered = tracking?.type === "ORDER_DELIVERED";
   const messages = [
-    [8, "Order delivered"],
     [7.9, "Rider outside"],
     [7.5, "Arriving soon"],
     [6, "Rider nearby"],
@@ -153,9 +163,11 @@ function App() {
               ? "Live"
               : finished
                 ? "Delivered"
-                : current
-                  ? "Paused"
-                  : "Ready"}
+                : atDoor
+                  ? "At destination"
+                  : current
+                    ? "Paused"
+                    : "Ready"}
         </strong>
         <button
           disabled={!current}
@@ -181,11 +193,13 @@ function App() {
             title={
               finished
                 ? "Delivered"
-                : running
-                  ? "On the way"
-                  : current
-                    ? "Paused"
-                    : "Ready for pickup"
+                : atDoor
+                  ? "At destination"
+                  : running
+                    ? "On the way"
+                    : current
+                      ? "Paused"
+                      : "Ready for pickup"
             }
           >
             <div className="name">
@@ -223,23 +237,50 @@ function App() {
             </div>
             <div className="published">
               <Layers />
-              {visible.length} events published
+              {visible.length} events
+              {current && !atDoor && (
+                <button
+                  className="skip"
+                  disabled={!!replay}
+                  onClick={skipToArrival}
+                >
+                  Skip to arrival
+                </button>
+              )}
             </div>
             <button
               className="primary"
               disabled={!!replay}
-              onClick={() =>
-                finished ? clear() : update({ running: !running })
+              onClick={
+                finished
+                  ? clear
+                  : atDoor
+                    ? deliver
+                    : !current
+                      ? pickup
+                      : () => update({ running: !running })
               }
             >
-              {running ? <Pause /> : <Play />}
+              {finished ? (
+                <RotateCcw />
+              ) : atDoor ? (
+                <Check />
+              ) : !current ? (
+                <PackageOpen />
+              ) : running ? (
+                <Pause />
+              ) : (
+                <Play />
+              )}
               {finished
                 ? "New delivery"
-                : running
-                  ? "Pause delivery"
-                  : current
-                    ? "Resume delivery"
-                    : "Start delivery"}
+                : atDoor
+                  ? "Mark delivered"
+                  : !current
+                    ? "Order picked up"
+                    : running
+                      ? "Pause delivery"
+                      : "Resume delivery"}
             </button>
           </Mobile>
         </section>
@@ -272,7 +313,7 @@ function App() {
               <span>Payload</span>
             </div>
             <div className="scroll">
-              {!current && <p>Start delivery to publish GPS events.</p>}
+              {!current && <p>Confirm pickup to start GPS updates.</p>}
               {history.map((e, i) => {
                 const expanded = open === e.offset || (open === -1 && i === 0);
                 return (
@@ -292,6 +333,10 @@ function App() {
                     {expanded && (
                       <code>
                         {JSON.stringify({
+                          ...(e.type !== "LOCATION_UPDATED" && {
+                            eventType: e.type,
+                            orderId: "1042",
+                          }),
                           riderId: "07",
                           lat: e.lat,
                           lng: e.lng,
@@ -333,13 +378,15 @@ function App() {
           <Mobile
             distance={tracking?.distance ?? 0}
             title={
-              arrived
+              delivered
                 ? "Delivered"
-                : tracking
-                  ? "Arriving in " +
-                    Math.ceil((remaining * 60) / tracking.speed) +
-                    " min"
-                  : "Preparing order"
+                : remaining === 0
+                  ? "Rider outside"
+                  : tracking
+                    ? "Arriving in " +
+                      Math.ceil((remaining * 60) / tracking.speed) +
+                      " min"
+                    : "Preparing order"
             }
             subtitle={remaining.toFixed(1) + " km remaining"}
           >
@@ -349,10 +396,10 @@ function App() {
                   <div
                     key={s}
                     className={
-                      i < (arrived ? 4 : tracking ? 3 : 2) ? "active" : ""
+                      i < (delivered ? 4 : tracking ? 3 : 2) ? "active" : ""
                     }
                   >
-                    <i>{i < (arrived ? 4 : tracking ? 2 : 1) && <Check />}</i>
+                    <i>{i < (delivered ? 4 : tracking ? 2 : 1) && <Check />}</i>
                     {s}
                   </div>
                 ),
@@ -366,7 +413,7 @@ function App() {
                   <img src="/rider.jpg" alt="" />
                   {contact
                     ? "Rider 07 · Aarav"
-                    : arrived
+                    : delivered
                       ? "Order delivered"
                       : tracking
                         ? "Aarav is on the way"
@@ -407,7 +454,11 @@ function App() {
                 )
               ) : i === 1 ? (
                 notification ? (
-                  message[1] + " · " + clock(since!.time)
+                  notification.type === "ORDER_DELIVERED" ? (
+                    "Order delivered · " + clock(notification.time)
+                  ) : (
+                    message[1] + " · " + clock(since!.time)
+                  )
                 ) : (
                   "Waiting for pickup"
                 )
